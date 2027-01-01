@@ -112,6 +112,7 @@ def test_a_task_lists_every_session_in_its_own_folder(
         ("claude", by_hand, None),
         ("claude", wrote, "writer"),
     ]
+    assert shown["found"][0]["command"] == f"cd -- {delivered} && codex resume {other_tool}"
     assert shown["found"][2]["command"] == f"cd -- {delivered} && claude --resume {wrote}"
     assert shown["found"][2]["opens"] and not shown["found"][0]["opens"]  # No Codex here.
     assert not shown["more"] and not shown["unread"] and "secret" not in reply.text

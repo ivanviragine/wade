@@ -148,7 +148,7 @@ def _add(
 ) -> None:
     if ref.tool_id == AIToolID.CLAUDE and ref.session_id.startswith("agent-"):
         return  # The transcript of a subagent. Claude Code cannot open it on its own.
-    command = _command(ref.tool_id, ref.session_id, folder)
+    command = resume_command(ref.tool_id, ref.session_id)
     try:
         session = LinkedSession(
             tool=ref.tool_id,
@@ -166,8 +166,9 @@ def _add(
     found.setdefault((session.tool, session.id), session)
 
 
-def _command(tool: AIToolID, session: str, folder: Path) -> list[str] | None:
-    command = AbstractAITool.get(tool).build_resume_command(session, working_dir=folder)
+def resume_command(tool: AIToolID, session: str) -> list[str] | None:
+    """Use the saved session's permissions. The caller sets the checkout as cwd."""
+    command = AbstractAITool.get(tool).build_resume_command(session)
     return command if command and command[0] else None
 
 
