@@ -395,10 +395,17 @@ document.addEventListener("keydown", event => {
   if (!rows.length) return;
   const index = rows.indexOf(event.target.closest(".finding"));
   const next = index < 0 ? (event.key === "j" ? 0 : rows.length - 1) : index + (event.key === "j" ? 1 : -1);
-  if (!rows[next]) return;
+  const row = rows[next];
+  if (!row) return;
   event.preventDefault();
-  rows[next].focus({preventScroll:true});
-  rows[next].scrollIntoView({block:"center"});
+  row.focus({preventScroll:true});
+  // The sticky bar can wrap when the viewport, filter or selection changes.
+  const bar = row.closest("section").querySelector(".feedback-bar");
+  const reserved = bar.offsetHeight + parseFloat(getComputedStyle(bar).bottom);
+  const available = document.documentElement.clientHeight - reserved;
+  const {top, height} = row.getBoundingClientRect();
+  // Keep the focus ring and heading in view even when the reply is taller than the page.
+  window.scrollBy({top: top - Math.max(8, (available - height) / 2)});
 });
 
 function triage(found, kept, advice, post, ask, button, read, output) {

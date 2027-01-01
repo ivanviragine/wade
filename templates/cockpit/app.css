@@ -679,7 +679,6 @@ summary {font-weight:550; color:var(--teal); padding:3px}
 .feedback-bar select {width:auto; padding:0 6px}
 .finding .finding-tools {margin:6px 0 0 26px; font-size:14px}
 .feedback-bar strong {margin-right:auto}
-.finding {scroll-margin-block:40px 180px}
 .finding:focus {outline:2px solid var(--focus); outline-offset:3px; border-radius:6px}
 .excerpt {margin-top:10px; min-width:0; font-size:13px}
 .excerpt pre {margin:0 0 6px; color:var(--code-text); background:var(--code); padding:8px 0; overflow:auto; border-radius:8px}
