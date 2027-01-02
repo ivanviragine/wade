@@ -1794,48 +1794,33 @@ without a WADE delivery. It can overlap panel costs and is withheld when
 local project exclusions apply. New owner reports add rechecks, changed
 review inputs, panel retry costs, decisions and disagreements when available.
 
-#### Subscription estimates
+#### Automatic estimates and direct coverage
 
-Crossby 0.94.0 adds the `--estimate-members` export. Put your actual plan
-figures in a personal JSON file. For example, if you attribute 40 percent
-of a $20 fee to tracked Codex usage for this exact period, use
+Smart stats, Ask WADE and `wade stats --insights` read the current Crossby
+history and pricing on each report. This backfills eligible older calls
+without changing saved receipts or contacting a provider. Direct coverage
+shows the percentage of calls with provider prices, calculated estimates
+and unknown costs. Panel counts and independent Magoo and Comitia activity
+stay separate. A zero provider price counts as reported.
 
-```json
-[{"tool":"codex","start":"2026-12-01","end":"2027-01-01","fee_usd":20,"used_percent":40}]
-```
+Expand a task to see sources per stage. Modeled amounts use token or quota
+measurements. Rough estimates use duration, call shares or historical
+medians. An API equivalent values recorded tokens at standard public or
+custom rates. Actual subscription charges can differ. Missing model names,
+session-only totals and older calls without counters may leave gaps.
+The JSON `cost_sources` already belong to the subtotals. Ask WADE receives
+source labels, amounts and coverage without private fees or attempt IDs.
 
-Smart stats labels provider amounts separately from calculations using a
-public price, a manual fee or history. Expand a task to see the source per
-stage. The JSON `cost_sources` amounts are already in the subtotals. Old plan
-estimates without a fee source are marked unknown. Ask WADE sees the source
-labels and amounts, while the account name and subscription fee stay private.
+For subscriptions see [Crossby pricing](https://github.com/ivanviragine/crossby/blob/main/docs/usage-history.md#remember-prices-across-applications).
+Save a plan once with `crossby stats --all-projects --insights --plans ~/plans.json --save-pricing`.
+Add `--detect-plans` to capture a current tier, or specify a personal
+`fee_usd`. Use `repeat_monthly` for stable fees and shares. Never use a
+rolling five-hour quota as monthly consumption.
 
-With Crossby 0.95.0 or later, you can replace
-`"fee_usd":20` with `"plan":"Plus"` to use a public US monthly price.
-For the current billing month, omit both fields and add `--detect-plans` to
-the export command to read the current tier. A manual fee takes precedence.
-You still choose the share attributable to your recorded work.
-
-Save the private export outside your repositories. Regenerate it after
-adding usage or changing plans. Omit `--plans` for historical estimates only.
-
-```sh
-mkdir -p ~/.wade
-(
-  umask 077
-  snapshot=$(mktemp ~/.wade/usage-estimates.XXXXXX) || exit 1
-  trap 'rm -f "$snapshot"' EXIT
-  crossby stats --all-projects --insights --plans ~/plans.json --estimate-members --json > "$snapshot" &&
-    mv "$snapshot" ~/.wade/usage-estimates.json
-)
-```
-
-Crossby allocates the specified share by tokens, elapsed time or calls
-across that period before filtering. Use the same time window for usage
-and price. Never use a rolling five-hour reading as monthly consumption.
-WADE matches the snapshot to verified direct calls or independent owner
-activity. It leaves reported costs intact and never applies estimates to
-panel totals, forecasts or approvals. Delete the snapshot to disable it.
+Old private exports in `~/.wade/usage-estimates.json` still work. A current
+plan allocation takes priority. An exported plan takes precedence over a
+generic token or historical estimate. Remove the export to rely solely on
+live calculations. Estimates never change panel totals, forecasts or approvals.
 
 With Magoo 0.24.0, expand a **Magoo review** under **Usage → By task** or
 **By pull request**, or use either breakdown above. Each phase shows its
