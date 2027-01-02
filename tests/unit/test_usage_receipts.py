@@ -650,3 +650,69 @@ def test_crossby_export_keeps_sources_and_owner_totals_separate(tmp_path, monkey
     }
     brief = json.dumps(insights.brief(view, None))
     assert all(name not in brief for name in ("price_url", "fee_usd", "plan_source", *data))
+
+
+def test_automatic_backfill_and_coverage_refresh_offline(tmp_path, monkeypatch):
+    import json
+
+    for variable in ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    project = Path(tmp_path.anchor) / "pricing-examples"
+    at = datetime(2026, 12, 1, tzinfo=UTC)
+    data = {}
+    for i, cost in enumerate([None, 0, None]):
+        model = "gpt-6.2-sol" if i < 2 else None
+        item = Attempt(
+            stage="writer",
+            participant=Participant(tool="codex", model=model),
+            material="secret",
+            started=at,
+            outcome="succeeded",
+        )
+        row = api.UsageAttempt(
+            app="wade",
+            project=project,
+            attempt_id=item.id,
+            workflow="wade.writer",
+            tool="codex",
+            model=model,
+            started_at=at,
+            finished_at=at,
+            outcome="succeeded",
+            usage=api.RunUsage(
+                scope="invocation",
+                source="codex result",
+                reported_cost_usd=cost,
+                input_tokens=1000000,
+                output_tokens=0,
+            ),
+        )
+        assert api.record_usage_attempt(row)
+        data[item.id] = outcomes._execution(item, row, False, {})
+    stats = statistics.compare([], data, [])
+
+    def report():
+        return insights.project(stats, receipts.project(stats, "task"))
+
+    first = report()
+    assert first.snapshot_at is None
+    assert first.coverage.counts == {"provider": 1, "calculated": 1, "unknown": 1}
+    assert first.coverage.percentages["calculated"] == 33.3
+    assert first.coverage.confidence["modeled"] == 1
+    assert first.cost_sources == {"provider": 0, "calculated_api": 2}
+    assert first.reported_usd == 0 and first.estimated_usd == 2
+    assert first.work[0].coverage == first.breakdown.coverage == first.coverage
+    cfg = tmp_path / "crossby" / "pricing.json"
+    cfg.parent.mkdir(exist_ok=True)
+    cfg.write_text(json.dumps({"rates": {"gpt-6.2-sol": {"input": 7, "output": 0, "cached": 0}}}))
+    second = report()
+    assert second.cost_sources == {"provider": 0, "calculated_manual_api": 7}
+    context = json.dumps(insights.brief(second, None))
+    assert "calculated_manual_api" in context and "coverage" in context
+    assert all(
+        key not in context for key in ("price_url", "rate_model", "fee_usd", "secret", *data)
+    )
+    cfg.write_text("{invalid")
+    partial = report()
+    assert partial.estimated_usd is None and partial.coverage.counts["unknown"] == 2
+    assert any("automatic estimates unavailable" in msg for msg in partial.gaps)

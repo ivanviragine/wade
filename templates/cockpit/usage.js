@@ -372,6 +372,8 @@ function costTags(row) {
     provider: "Provider",
     calculated_public: "Calculated · public price",
     calculated_manual: "Calculated · manual fee",
+    calculated_api: "Calculated · API equivalent",
+    calculated_manual_api: "Calculated · custom API equivalent",
     calculated_history: "Calculated · history",
     calculated_unknown: "Calculated · fee source unknown",
   };
@@ -385,6 +387,11 @@ function pricedLine(row, text, actor = "") {
   return el("p", "muted", actorIcon(actor), text, " ", ...costTags(row));
 }
 
+function coverageText(coverage) {
+  if (!coverage?.attempts) return "";
+  return Object.entries(coverage.percentages).map(([key, n]) => key + " " + n.toFixed(1) + "%").join(" · ");
+}
+
 function smartStats(stats, project, ask) {
   const block = div("usage-entry");
   const heading = div("between", el("strong", "", "Smart stats"));
@@ -393,12 +400,22 @@ function smartStats(stats, project, ask) {
       ", which tasks cost the most, why, and what could we do differently next time?"), "Ask WADE about costs"));
   }
   block.append(heading);
+  for (const gap of stats.gaps) if (gap.includes("Crossby") && gap.includes("estimat")) block.append(muted(gap));
+  if (stats.coverage?.attempts) {
+    block.append(el("strong", "", "Direct coverage · " + coverageText(stats.coverage)));
+    const c = stats.coverage.confidence;
+    block.append(muted(c.reported + " reported · " + c.modeled + " modeled from tokens or quota · " +
+      c.rough + " rough by time, calls or history. Panels are separate."));
+  }
+  if (stats.coverage?.counts.calculated || stats.owner_usage.some(v => v.estimated)) {
+    block.append(muted("API equivalents use standard token prices. Estimates do not indicate charges."));
+  }
   if (stats.owner_usage.length) {
     const owners = el("details", "", el("summary", "", "Magoo and Comitia activity in Crossby"));
     owners.open = !stats.work.length;
     owners.append(muted("Separate project history. Calls can overlap with WADE panels. Do not add these totals."));
     for (const v of stats.owner_usage) {
-      owners.append(pricedLine(v, [v.app + " · " + v.tool, v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
+      owners.append(pricedLine(v, [v.app + " · " + v.tool, coverageText(v.coverage), v.priced + "/" + v.calls + " priced", amount(v.reported_usd) + " reported",
         v.estimated && amount(v.estimated_usd) + " estimated (" + v.estimated + " calls)",
         v.unsuccessful + " unsuccessful (" + amount(v.failed_usd) + " reported)",
         ...Object.entries(v.models).map(([model,n]) => n + " " + model)].filter(Boolean).join(" · "), v.tool));
@@ -413,8 +430,7 @@ function smartStats(stats, project, ask) {
   block.append(pricedLine(stats, [amount(stats.reported_usd) + " reported",
     stats.estimated_usd != null && amount(stats.estimated_usd) + " estimated separately",
     ...methods, stats.unknown_direct + " direct unknown", stats.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")));
-  if (stats.snapshot_at) block.append(muted("Crossby estimates from " + when(stats.snapshot_at) + ". Plan allocations are approximate."));
-  for (const gap of stats.gaps) if (gap.includes("Crossby") && gap.includes("estimat")) block.append(muted(gap));
+  if (stats.snapshot_at) block.append(muted("Saved Crossby snapshot from " + when(stats.snapshot_at) + ". Local estimates also refresh on read."));
   const total = stats.breakdown;
   block.append(muted(["Implementation " + amount(total.implementation_usd), "Review " + amount(total.review_usd),
     total.retries + " retries (" + amount(total.retry_usd) + ")", total.unsuccessful + " unsuccessful (" +
@@ -425,7 +441,7 @@ function smartStats(stats, project, ask) {
     categories.append(pricedLine(row, [label(kind), row.assigned && countOf(row.assigned, "task"),
       amount(row.reported_usd) + " reported", row.estimated_usd != null && amount(row.estimated_usd) + " estimated",
       "Implementation " + amount(row.implementation_usd), "Review " + amount(row.review_usd),
-      row.unknown_direct + " direct unknown", row.incomplete_panels + " incomplete panels",
+      coverageText(row.coverage), row.unknown_direct + " direct unknown", row.incomplete_panels + " incomplete panels",
       row.reworked + " runs reworked"].filter(Boolean).join(" · ")));
   }
   block.append(categories, muted("Highest reported subtotals first. Retry, failure and alternative costs can overlap."));
@@ -435,7 +451,7 @@ function smartStats(stats, project, ask) {
     const item = el("details", "usage-entry",
       el("summary", "", [w.name, w.title, ...costs].filter(Boolean).join(" · "), " ", ...costTags(w)),
       muted([label(w.category), w.complexity && label(w.complexity), ...w.recipes, w.runs + " runs", w.reworked + " reworked",
-        w.unknown_direct + " direct unknown", w.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")),
+        coverageText(w.coverage), w.unknown_direct + " direct unknown", w.incomplete_panels + " incomplete panels"].filter(Boolean).join(" · ")),
       muted("Implementation " + amount(w.implementation_usd) + " · Review " + amount(w.review_usd) +
         " · " + w.retries + " retries (" + amount(w.retry_usd) + ") · " + w.unsuccessful +
         " unsuccessful (" + amount(w.unsuccessful_usd) + ")"));

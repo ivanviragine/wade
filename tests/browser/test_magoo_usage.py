@@ -27,6 +27,8 @@ def test_magoo_usage(host: Host, panel: Path, tab: Any, monkeypatch: pytest.Monk
         expect(web.get_by_text("magoo report 51 --open", exact=True)).to_be_visible()
         web.get_by_role("button", name="Usage", exact=True).click()
         expect(web.get_by_text("Smart stats", exact=True)).to_be_visible()
+        expect(web.get_by_text("Direct coverage ·", exact=False).first).to_be_visible()
+        expect(web.get_by_text("modeled from tokens or quota", exact=False)).to_be_visible()
         expect(
             web.locator(".usage-entry .tag:visible").filter(has_text="Provider").first
         ).to_be_visible()

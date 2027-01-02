@@ -9,8 +9,11 @@ from decimal import Decimal
 from pathlib import Path
 from statistics import median
 
+from crossby import api
+
 from wade.models.insights import (
     Breakdown,
+    Coverage,
     Driver,
     Estimate,
     Forecast,
@@ -65,6 +68,47 @@ def _read(gaps: list[str]) -> Snapshot | None:
     return snapshot
 
 
+def _prices(
+    data: Statistics, receipts: Receipts, gaps: list[str]
+) -> tuple[Snapshot | None, dict[str, Estimate]]:
+    """Use only locally verified links. Keep legacy explicit plan allocations usable."""
+    saved = _read(gaps)
+    prices = {e.attempt_id: e for e in saved.estimates} if saved else {}
+    ids = {
+        line.link[0]
+        for group in receipts.groups
+        for line in group.lines
+        if line.link and not line.panel and line.reported_usd is None
+    }
+    ids.update(a.attempt_id for a in data.owner_calls)
+    if not ids:
+        return saved, prices
+    try:
+        live = Snapshot.model_validate(api.usage_insights(members=True))
+    except (api.UsageHistoryError, OSError, ValueError):
+        gaps.append("Crossby automatic estimates unavailable. Check local history and pricing.")
+        return saved, prices
+    if live.estimation_skipped_records:
+        gaps.append("Crossby skipped records when estimating. Coverage may be partial.")
+    for e in live.estimates:
+        if e.attempt_id not in ids:
+            continue
+        old = prices.get(e.attempt_id)
+        # A manually exported plan beats the generic API or history fallback.
+        if (
+            old
+            and old.method not in ("api_tokens", "peer_median")
+            and e.method in ("api_tokens", "peer_median")
+        ):
+            continue
+        prices[e.attempt_id] = e
+    return saved, prices
+
+
+def _coverage(reported: int, methods: dict[str, int], unknown: int) -> Coverage:
+    return Coverage.model_validate(api.cost_coverage(reported, methods, unknown))
+
+
 def _link(line: Line, prices: dict[str, Estimate]) -> Estimate | None:
     if not line.link or line.reported_usd is not None or line.panel:
         return None
@@ -94,6 +138,8 @@ def _sources(reported: Decimal | None, estimates: list[Estimate]) -> dict[str, D
         # Original v1 snapshots only distinguish plan allocations and peer medians.
         if estimate.method == "peer_median":
             source = "history"
+        elif estimate.method == "api_tokens":
+            source = "manual_api" if estimate.price_source == "manual_api" else "api"
         elif estimate.price_source in ("manual", "public"):
             source = estimate.price_source
         else:
@@ -162,7 +208,9 @@ def _describe(
     drivers.sort(
         key=lambda d: d.reported_usd if d.reported_usd is not None else Decimal(-1), reverse=True
     )
+    unknown = r.direct - r.direct_priced - methods.total()
     return WorkCost(
+        coverage=_coverage(r.direct_priced, dict(methods), unknown),
         cost_sources=_rollup(drivers),
         name=name,
         identifier=r.task.task_id if r.task else str(r.pr.number) if r.pr else None,
@@ -182,7 +230,7 @@ def _describe(
         reported_usd=r.reported_usd,
         estimated_usd=_sum(d.estimated_usd for d in drivers),
         methods=dict(methods),
-        unknown_direct=r.direct - r.direct_priced - methods.total(),
+        unknown_direct=unknown,
         incomplete_panels=r.incomplete_panels,
         review_usd=_sum(line.reported_usd for line in r.lines if line.stage.endswith("_review")),
         implementation_usd=_sum(
@@ -307,8 +355,12 @@ def _owners(data: Statistics, prices: dict[str, Estimate]) -> tuple[OwnerUsage, 
                 and (e.method != "peer_median" or e.samples >= 5)
             ):
                 inferred.append(e)
+        methods: dict[str, int] = dict(Counter(e.method for e in inferred))
         rows.append(
             OwnerUsage(
+                coverage=_coverage(
+                    len(amounts), methods, len(calls) - len(amounts) - len(inferred)
+                ),
                 app=app,
                 tool=tool,
                 calls=len(calls),
@@ -319,7 +371,7 @@ def _owners(data: Statistics, prices: dict[str, Estimate]) -> tuple[OwnerUsage, 
                 failed_usd=_sum(failed),
                 estimated=len(inferred),
                 estimated_usd=_sum(e.estimated_usd for e in inferred),
-                methods=dict(Counter(e.method for e in inferred)),
+                methods=methods,
                 models=dict(
                     Counter(
                         a.model
@@ -340,7 +392,15 @@ def _breakdown(rows: list[WorkCost]) -> Breakdown:
         for driver in row.drivers:
             if driver.reported_usd is not None:
                 bases[driver.basis or "unknown"] += 1
+    methods: Counter[str] = Counter()
+    for work in rows:
+        methods.update(work.methods)
     return Breakdown(
+        coverage=_coverage(
+            sum(w.coverage.counts["provider"] for w in rows),
+            dict(methods),
+            sum(w.unknown_direct for w in rows),
+        ),
         cost_sources=_rollup(rows),
         groups=len(rows),
         assigned=sum(w.identifier is not None for w in rows),
@@ -363,8 +423,7 @@ def _breakdown(rows: list[WorkCost]) -> Breakdown:
 
 def project(data: Statistics, receipts: Receipts) -> Insights:
     gaps = list(receipts.gaps)
-    snapshot = _read(gaps)
-    prices = {e.attempt_id: e for e in snapshot.estimates} if snapshot else {}
+    snapshot, prices = _prices(data, receipts, gaps)
     scopes = {
         k: i for i, k in enumerate(sorted({r.task.scope for r in receipts.groups if r.task}), 1)
     }
@@ -415,6 +474,7 @@ def project(data: Statistics, receipts: Receipts) -> Insights:
         categories[item.category if item.identifier is not None else item.name].append(item)
     breakdown = _breakdown(work)
     return Insights(
+        coverage=breakdown.coverage,
         cost_sources=breakdown.cost_sources,
         breakdown=breakdown,
         by_category={name: _breakdown(rows) for name, rows in categories.items()},

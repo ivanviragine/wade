@@ -10,7 +10,7 @@ import typer
 from wade.cli.activity import personal_errors
 from wade.cli.daily import Json, Offline
 from wade.cli.scopes import Repo
-from wade.models.insights import Insights
+from wade.models.insights import Coverage, Insights
 from wade.models.magoo_usage import Activity, ReviewDetails
 from wade.models.outcomes import Counts
 from wade.services import insights as analysis
@@ -86,6 +86,8 @@ def _sources(amounts: dict[str, Decimal]) -> str:
         "provider": "Provider",
         "calculated_public": "Calculated · public price",
         "calculated_manual": "Calculated · manual fee",
+        "calculated_api": "Calculated · API equivalent",
+        "calculated_manual_api": "Calculated · custom API equivalent",
         "calculated_history": "Calculated · history",
         "calculated_unknown": "Calculated · fee source unknown",
     }
@@ -96,6 +98,12 @@ def _sources(amounts: dict[str, Decimal]) -> str:
     )
 
 
+def _coverage(data: Coverage) -> str:
+    if not data.attempts:
+        return "No calls"
+    return " · ".join(f"{key} {n:.1f}%" for key, n in data.percentages.items() if n is not None)
+
+
 def _explain(data: Insights) -> None:
     typer.echo(
         f"Smart stats by {data.dimension} · {_money(data.reported_usd)} reported · "
@@ -104,6 +112,15 @@ def _explain(data: Insights) -> None:
     if data.cost_sources:
         typer.echo(_sources(data.cost_sources))
     typer.echo(f"{data.unknown_direct} direct unknown · {data.incomplete_panels} incomplete panels")
+    if data.coverage.attempts:
+        typer.echo(f"Direct coverage · {_coverage(data.coverage)}")
+        confidence = data.coverage.confidence
+        typer.echo(
+            f"Evidence · {confidence['reported']} reported · "
+            f"{confidence['modeled']} modeled from tokens or quota · "
+            f"{confidence['rough']} rough by time, calls or history"
+        )
+        typer.echo("API equivalents use standard token rates. Estimates do not indicate charges.")
     if data.work:
         typer.echo(
             f"Reported implementation {_money(data.breakdown.implementation_usd)} · "
@@ -129,7 +146,7 @@ def _explain(data: Insights) -> None:
                     f"{_money(owner.reported_usd)} reported · "
                     f"{_money(owner.estimated_usd)} estimated · "
                     f"{owner.unsuccessful} unsuccessful ({_money(owner.failed_usd)})"
-                    f" {_sources(owner.cost_sources)}"
+                    f" {_sources(owner.cost_sources)} · {_coverage(owner.coverage)}"
                 )
             )
     if not data.work:
@@ -141,7 +158,7 @@ def _explain(data: Insights) -> None:
             literal(
                 f"{work.name} · {work.title or work.category} · {work.category} · "
                 f"{_money(work.reported_usd)} reported · {_money(work.estimated_usd)} estimated"
-                f" {_sources(work.cost_sources)}"
+                f" {_sources(work.cost_sources)} · direct coverage · {_coverage(work.coverage)}"
             )
         )
         typer.echo(

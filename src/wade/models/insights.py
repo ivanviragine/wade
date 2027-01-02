@@ -20,8 +20,10 @@ class Estimate(BaseModel):
     model: str | None
     estimated_usd: Decimal = Field(ge=0, le=1_000_000, allow_inf_nan=False)
     cost_source: Literal["calculated"] = "calculated"
-    price_source: Literal["manual", "public", "history"] | None = None
-    method: Literal["plan_calls", "plan_seconds", "plan_tokens", "quota_points", "peer_median"]
+    price_source: Literal["manual", "public", "history", "api", "manual_api"] | None = None
+    method: Literal[
+        "plan_calls", "plan_seconds", "plan_tokens", "quota_points", "peer_median", "api_tokens"
+    ]
     samples: int = Field(strict=True, gt=0)
 
 
@@ -36,6 +38,13 @@ class SourcedCosts(Settings):
     """Subtotals by origin, already included in reported or estimated USD."""
 
     cost_sources: dict[str, Decimal] = Field(default_factory=dict)
+
+
+class Coverage(Settings):
+    attempts: int
+    counts: dict[str, int]
+    percentages: dict[str, float | None]
+    confidence: dict[str, int]
 
 
 class Driver(SourcedCosts):
@@ -62,6 +71,7 @@ class ReviewRound(Settings):
 
 
 class WorkCost(SourcedCosts):
+    coverage: Coverage
     identifier: str | None = Field(exclude=True)
     name: str
     title: str | None
@@ -108,6 +118,7 @@ class Forecast(Settings):
 
 
 class OwnerUsage(SourcedCosts):
+    coverage: Coverage
     app: str
     tool: str
     calls: int
@@ -122,6 +133,7 @@ class OwnerUsage(SourcedCosts):
 
 
 class Breakdown(SourcedCosts):
+    coverage: Coverage
     groups: int
     assigned: int
     reported_usd: Decimal | None
@@ -141,6 +153,7 @@ class Breakdown(SourcedCosts):
 
 
 class Insights(SourcedCosts):
+    coverage: Coverage
     breakdown: Breakdown
     by_category: dict[str, Breakdown]
     owner_usage: tuple[OwnerUsage, ...]

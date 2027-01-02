@@ -18,7 +18,7 @@ from wade.services.delivery import runtime
 
 
 def test_crossby_version_and_skill_root_mapping_contract() -> None:
-    assert version("crossby").startswith("0.99.")
+    assert version("crossby").startswith("0.100.")
     assert callable(prerequisites.inspect_setup)
     assert callable(prerequisites.format_setup)
     assert api.EffortLevel.XHIGH in api.model_efforts(AIToolID.ANTIGRAVITY_CLI, "gemini-helium")
