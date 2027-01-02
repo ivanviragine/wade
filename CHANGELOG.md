@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Conventional Commits](https://conventionalcommits.org/).
 
+## [2.11.0](https://github.com/ivanviragine/wade/compare/v2.10.2...v2.11.0) (2027-01-02)
+
+
+### Features
+
+* **stats:** refresh estimates and explain direct cost coverage with Crossby 0.100.0 ([#739](https://github.com/ivanviragine/wade/issues/739)) ([2392830](https://github.com/ivanviragine/wade/commit/2392830f5827b4041acc123bd244bcb523f9a3c1))
+
 ## [2.10.2](https://github.com/ivanviragine/wade/compare/v2.10.1...v2.10.2) (2027-01-01)
 
 
